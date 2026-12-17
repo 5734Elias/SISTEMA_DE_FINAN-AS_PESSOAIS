@@ -21,13 +21,12 @@ export const AuthPage = ({ mode = 'login' }) => {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
-  // Preenchimento automático de credenciais lembradas
+  // Preenchimento automático apenas do e-mail lembrado (nunca restaura senha)
   useEffect(() => {
     if (currentMode === 'login') {
       const creds = getRememberedCredentials();
-      if (creds && creds.remember) {
+      if (creds && creds.remember && creds.email) {
         setEmail(creds.email);
-        setPassword(creds.password);
         setRememberMe(true);
       }
     }
@@ -85,9 +84,9 @@ export const AuthPage = ({ mode = 'login' }) => {
             {currentMode === 'forgot' && 'Recuperação de Senha'}
           </h1>
           <p className="auth-card__subtitle">
-            {currentMode === 'login' && 'Digite seus dados para gerenciar seu patrimônio.'}
-            {currentMode === 'register' && 'Cadastre-se e tenha controle financeiro total.'}
-            {currentMode === 'forgot' && 'Enviaremos um link de redefinição para o seu e-mail.'}
+            {currentMode === 'login' && 'Ambiente demonstrativo local (use dados fictícios — ex: demo@example.com).'}
+            {currentMode === 'register' && 'Cadastro local demonstrativo — não utilize dados financeiros ou senhas reais.'}
+            {currentMode === 'forgot' && 'Simulação local de recuperação — nenhum e-mail real é enviado.'}
           </p>
         </div>
 
@@ -98,7 +97,7 @@ export const AuthPage = ({ mode = 'login' }) => {
           {currentMode === 'register' && (
             <Input
               label="Nome Completo"
-              placeholder="Ex: Elias Ribeiro"
+              placeholder="Ex: Maria Silva"
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
@@ -243,4 +242,3 @@ export const AuthPage = ({ mode = 'login' }) => {
     </div>
   );
 };
-
