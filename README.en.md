@@ -28,13 +28,13 @@
 npm ci
 npm run dev      # Local Vite dev server
 npm run lint     # Static check (Oxlint)
-npm run test     # Automated test suite (Vitest — 13 tests)
+npm run test     # Automated test suite (Vitest — 20 tests across 4 files)
 npm run build    # Production bundle build
 ```
 
 ## Security & Limitations
-- Client-side auth is strictly demonstrative; no passwords are stored in session or "remember email" storage.
-- Production financial usage would require a dedicated backend with server-side authentication, per-user database isolation, and LGPD compliance. See [SECURITY.md](SECURITY.md).
+- **Implemented:** client-side auth is strictly demonstrative; no passwords are stored in `@finances:registered_users`, `@finances:current_user`, or `@finances:remembered_credentials`, with idempotent legacy migration and persistent explicit logout across reloads.
+- **Limitations / Production:** this is not a production financial system and does not claim LGPD compliance for real user data. Production usage would require a dedicated backend with server-side authentication, per-user database isolation, and secret management. See [SECURITY.md](SECURITY.md).
 
 ## Author
 **Elias Ribeiro dos Reis** — [GitHub](https://github.com/5734Elias) · [LinkedIn](https://www.linkedin.com/in/elias-ribeiro-dos-reis-3b289a43) · [Portfolio](https://frontend-three-khaki-46.vercel.app/)
