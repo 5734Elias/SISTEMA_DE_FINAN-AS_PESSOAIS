@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../../components/common';
 import { Input } from '../../components/forms';
@@ -8,29 +8,41 @@ import './AuthPage.scss';
 
 export const AuthPage = ({ mode = 'login' }) => {
   const navigate = useNavigate();
-  const { login, register, sendPasswordReset, getRememberedCredentials } = useAuth();
+  const {
+    users,
+    storageWarning,
+    login,
+    selectDemoProfile,
+    register,
+    sendPasswordReset,
+    getRememberedCredentials,
+  } = useAuth();
 
+  const initialRemembered = mode === 'login' ? getRememberedCredentials() : null;
   const [currentMode, setCurrentMode] = useState(mode); // 'login' | 'register' | 'forgot'
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() =>
+    initialRemembered?.remember && initialRemembered?.email ? initialRemembered.email : ''
+  );
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
-  
+  const [rememberMe, setRememberMe] = useState(() =>
+    Boolean(initialRemembered?.remember && initialRemembered?.email)
+  );
+
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
-  // Preenchimento automático apenas do e-mail lembrado (nunca restaura senha)
-  useEffect(() => {
-    if (currentMode === 'login') {
-      const creds = getRememberedCredentials();
-      if (creds && creds.remember && creds.email) {
-        setEmail(creds.email);
-        setRememberMe(true);
-      }
+  const handleQuickDemoSelect = (profileEmail) => {
+    setError('');
+    try {
+      selectDemoProfile(profileEmail, rememberMe);
+      navigate(ROUTES.DASHBOARD);
+    } catch (err) {
+      setError(err.message || 'Não foi possível selecionar o perfil demonstrativo.');
     }
-  }, [currentMode]);
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -39,22 +51,22 @@ export const AuthPage = ({ mode = 'login' }) => {
 
     try {
       if (currentMode === 'login') {
-        if (!email.trim() || !password) {
-          setError('Preencha todos os campos obrigatórios.');
+        if (!email.trim()) {
+          setError('Informe o e-mail do perfil demonstrativo.');
           return;
         }
         login(email, password, rememberMe);
         navigate(ROUTES.DASHBOARD);
       } else if (currentMode === 'register') {
-        if (!name.trim() || !email.trim() || !password) {
-          setError('Todos os campos são obrigatórios.');
+        if (!name.trim() || !email.trim()) {
+          setError('Nome e e-mail são obrigatórios.');
           return;
         }
-        if (password.length < 6) {
-          setError('A senha deve possuir no mínimo 6 caracteres.');
+        if (password && password.length < 6) {
+          setError('A senha ilustrativa deve possuir no mínimo 6 caracteres.');
           return;
         }
-        if (password !== confirmPassword) {
+        if (password && password !== confirmPassword) {
           setError('As senhas digitadas não coincidem.');
           return;
         }
@@ -90,8 +102,32 @@ export const AuthPage = ({ mode = 'login' }) => {
           </p>
         </div>
 
+        {storageWarning && (
+          <div className="auth-alert auth-alert--error">
+            Armazenamento local indisponível. As alterações desta sessão podem não ser salvas.
+          </div>
+        )}
         {error && <div className="auth-alert auth-alert--error">{error}</div>}
         {successMessage && <div className="auth-alert auth-alert--success">{successMessage}</div>}
+
+        {currentMode === 'login' && users?.length > 0 && (
+          <div className="demo-profiles-box" aria-label="Perfis demonstrativos disponíveis">
+            <p className="demo-profiles-box__label">Selecionar perfil demonstrativo:</p>
+            <div className="demo-profiles-box__list">
+              {users.map((profile) => (
+                <Button
+                  key={profile.id}
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleQuickDemoSelect(profile.email)}
+                >
+                  {profile.name} ({profile.email})
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <form className="auth-form" onSubmit={handleSubmit}>
           {currentMode === 'register' && (
@@ -121,10 +157,9 @@ export const AuthPage = ({ mode = 'login' }) => {
                   <input
                     type={showPassword ? 'text' : 'password'}
                     className="input-group__field"
-                    placeholder="Sua senha secreta"
+                    placeholder="Opcional no modo demonstração"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    required
                   />
                   <button
                     type="button"
@@ -149,7 +184,6 @@ export const AuthPage = ({ mode = 'login' }) => {
                 placeholder="Repita sua senha"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                required
               />
             </div>
           )}

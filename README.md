@@ -28,12 +28,13 @@
 npm ci
 npm run dev      # Servidor local Vite
 npm run lint     # Verificação estática (Oxlint)
-npm run test     # Suíte automatizada (Vitest — 20 testes em 4 arquivos)
+npm run test     # Suíte automatizada (Vitest — 22 testes em 5 arquivos)
 npm run build    # Build de produção
 ```
 
 ## Segurança, Privacidade e Limitações
-- **Implementado:** autenticação client-side exclusivamente demonstrativa; nenhuma senha é persistida em `@finances:registered_users`, `@finances:current_user` ou `@finances:remembered_credentials`; migração segura de registros legados e logout persistente entre recarregamentos.
+- **Implementado:** autenticação client-side exclusivamente demonstrativa (Opção A — seleção explícita de perfis fictícios); nenhuma senha é persistida em `@finances:registered_users`, `@finances:current_user` ou `@finances:remembered_credentials`; migração por allowlist e logout persistente entre recarregamentos.
+- **Documentação técnica:** [SECURITY.md](SECURITY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/PRIVACY.md](docs/PRIVACY.md) e [DESIGN.md](DESIGN.md).
 - **Limitações / Produção:** não é um sistema financeiro de produção nem possui conformidade LGPD validada para dados reais. Para uso real, seria necessário backend dedicado com autenticação server-side, banco relacional isolado por usuário e gestão de segredos.
 - Consulte [SECURITY.md](SECURITY.md) e [DESIGN.md](DESIGN.md).
 

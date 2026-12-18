@@ -1,10 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { AuthProvider, useAuth, migrateLegacyAuthStorage } from '../context/AuthContext';
+import { AuthProvider, useAuth } from '../context/AuthContext';
+import {
+  USERS_STORAGE_KEY,
+  SESSION_STORAGE_KEY,
+  REMEMBERED_CREDS_KEY,
+  migrateLegacyAuthStorage,
+} from '../context/authStorage';
 
 const wrapper = ({ children }) => <AuthProvider>{children}</AuthProvider>;
 
-describe('AuthContext (modo demonstração local + segurança de persistência)', () => {
+describe('AuthContext (Opção A: modo demonstrativo + allowlist + resiliência)', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
@@ -17,15 +23,13 @@ describe('AuthContext (modo demonstração local + segurança de persistência)'
     expect(result.current.currentUser?.email).toBe('demo@example.com');
     expect(result.current.currentUser?.password).toBeUndefined();
 
-    const rawUsers = localStorage.getItem('@finances:registered_users');
-    const rawSession = localStorage.getItem('@finances:current_user');
+    const rawUsers = localStorage.getItem(USERS_STORAGE_KEY);
+    const rawSession = localStorage.getItem(SESSION_STORAGE_KEY);
     expect(rawUsers).not.toContain('password');
-    expect(rawUsers).not.toContain('demo-local-only');
     expect(rawSession).not.toContain('password');
-    expect(rawSession).not.toContain('demo-local-only');
   });
 
-  it('logs in with demo credentials and remembers only email (never password)', () => {
+  it('allows selecting demo profile and remembers only email (never password)', () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
 
     act(() => {
@@ -34,7 +38,7 @@ describe('AuthContext (modo demonstração local + segurança de persistência)'
     expect(result.current.currentUser).toBeNull();
 
     act(() => {
-      result.current.login('demo@example.com', 'demo-local-only', true);
+      result.current.selectDemoProfile('demo@example.com', true);
     });
 
     expect(result.current.currentUser?.email).toBe('demo@example.com');
@@ -43,131 +47,140 @@ describe('AuthContext (modo demonstração local + segurança de persistência)'
     const remembered = result.current.getRememberedCredentials();
     expect(remembered).toEqual({ email: 'demo@example.com', remember: true });
     expect(remembered.password).toBeUndefined();
-
-    const rawRemembered = localStorage.getItem('@finances:remembered_credentials');
-    expect(rawRemembered).not.toContain('password');
-    expect(rawRemembered).not.toContain('demo-local-only');
+    expect(localStorage.getItem(REMEMBERED_CREDS_KEY)).not.toContain('password');
   });
 
-  it('keeps user logged out after AuthProvider remount and simulated page reload', () => {
+  it('persists newly registered profile across reload and allows re-login without password', () => {
     const firstMount = renderHook(() => useAuth(), { wrapper });
-    expect(firstMount.result.current.currentUser?.email).toBe('demo@example.com');
+
+    act(() => {
+      firstMount.result.current.register('Maria Teste', 'maria.teste@example.com', 'ignorado-123');
+    });
+    expect(firstMount.result.current.currentUser?.email).toBe('maria.teste@example.com');
+    expect(localStorage.getItem(USERS_STORAGE_KEY)).not.toContain('ignorado-123');
 
     act(() => {
       firstMount.result.current.logout();
     });
-    expect(firstMount.result.current.currentUser).toBeNull();
     firstMount.unmount();
 
-    // Simula atualização de página / nova montagem do AuthProvider
+    // Simula recarregamento da página após logout
     const secondMount = renderHook(() => useAuth(), { wrapper });
     expect(secondMount.result.current.currentUser).toBeNull();
-    expect(localStorage.getItem('@finances:current_user')).toBeNull();
+
+    // Novo acesso ao perfil cadastrado após recarregamento
+    act(() => {
+      secondMount.result.current.selectDemoProfile('maria.teste@example.com', false);
+    });
+    expect(secondMount.result.current.currentUser?.email).toBe('maria.teste@example.com');
+    expect(secondMount.result.current.currentUser?.name).toBe('Maria Teste');
   });
 
-  it('rejects invalid credentials on login', () => {
+  it('rejects unknown profile on login', () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
 
     expect(() => {
       act(() => {
-        result.current.login('demo@example.com', 'wrong-pass');
+        result.current.login('nao-existe@example.com', '');
       });
-    }).toThrow('E-mail ou senha incorretos.');
+    }).toThrow('Perfil demonstrativo não encontrado.');
   });
 
-  it('registers a new fictitious user without ever persisting password to localStorage', () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+  it('rejects duplicate email registration', () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
 
     act(() => {
-      result.current.register('Maria Teste', 'maria.teste@example.com', 'senha-demo-123');
+      result.current.register('Maria Teste', 'maria.teste@example.com');
     });
-
-    expect(result.current.currentUser?.email).toBe('maria.teste@example.com');
-    expect(result.current.currentUser?.password).toBeUndefined();
-
-    const rawUsers = localStorage.getItem('@finances:registered_users');
-    const parsedUsers = JSON.parse(rawUsers);
-    expect(parsedUsers.every((u) => !('password' in u))).toBe(true);
-    expect(rawUsers).not.toContain('senha-demo-123');
-    expect(localStorage.getItem('@finances:current_user')).not.toContain('senha-demo-123');
-    expect(logSpy).not.toHaveBeenCalled();
 
     expect(() => {
       act(() => {
-        result.current.register('Maria Duplicada', 'maria.teste@example.com', 'outra-123');
+        result.current.register('Maria Duplicada', 'maria.teste@example.com');
       });
     }).toThrow('Este e-mail já está cadastrado.');
   });
 
-  it('migrates legacy records with passwords idempotently while preserving financial data', () => {
+  it('migrates multiple legacy users with allowlist, deduplication, demo guarantee, and preserves financial/theme data', () => {
     localStorage.setItem(
-      '@finances:registered_users',
+      USERS_STORAGE_KEY,
       JSON.stringify([
-        { id: 'u1', name: 'Legado', email: 'legado@example.com', password: 'old-secret-password' },
+        { id: 'u1', name: 'Legado Um', email: 'um@example.com', password: 'secret-1', unknownRole: 'admin' },
+        { id: 'u1', name: 'Legado Dois', email: 'dois@example.com', senha: 'secret-2', extraFlag: true },
+        { id: 'u3', name: 'Duplicado Um', email: 'UM@example.com', token: 'tok-123' },
       ])
     );
     localStorage.setItem(
-      '@finances:current_user',
-      JSON.stringify({ id: 'u1', name: 'Legado', email: 'legado@example.com', password: 'old-secret-password' })
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ id: 'u1', name: 'Legado Um', email: 'um@example.com', password: 'secret-1', extra: 42 })
     );
     localStorage.setItem(
-      '@finances:remembered_credentials',
-      JSON.stringify({ email: 'legado@example.com', password: 'old-secret-password', remember: true })
+      REMEMBERED_CREDS_KEY,
+      JSON.stringify({ email: 'um@example.com', password: 'secret-1', remember: true, unknown: 'x' })
     );
-    localStorage.setItem(
-      '@finances:transactions',
-      JSON.stringify([{ id: 'tx-1', description: 'Receita Fictícia', amount: 1500, type: 'income' }])
-    );
+    localStorage.setItem('@finances:transactions', JSON.stringify([{ id: 'tx-1', amount: 1500 }]));
+    localStorage.setItem('@finances:accounts', JSON.stringify([{ id: 'ac-1', balance: 500 }]));
+    localStorage.setItem('@finances:budgets', JSON.stringify([{ id: 'bg-1', limit: 300 }]));
+    localStorage.setItem('@finances:investments', JSON.stringify([{ id: 'iv-1', ticker: 'PETR4' }]));
+    localStorage.setItem('@finances:theme', 'dark');
 
     migrateLegacyAuthStorage();
-    const afterFirstPass = {
-      users: localStorage.getItem('@finances:registered_users'),
-      session: localStorage.getItem('@finances:current_user'),
-      remembered: localStorage.getItem('@finances:remembered_credentials'),
-    };
+    const firstSnapshot = localStorage.getItem(USERS_STORAGE_KEY);
+    migrateLegacyAuthStorage(); // idempotência
+    expect(localStorage.getItem(USERS_STORAGE_KEY)).toBe(firstSnapshot);
 
-    // Idempotência: segunda execução produz exatamente o mesmo estado
-    migrateLegacyAuthStorage();
-    expect(localStorage.getItem('@finances:registered_users')).toBe(afterFirstPass.users);
-    expect(localStorage.getItem('@finances:current_user')).toBe(afterFirstPass.session);
-    expect(localStorage.getItem('@finances:remembered_credentials')).toBe(afterFirstPass.remembered);
+    const migratedUsers = JSON.parse(firstSnapshot);
+    expect(migratedUsers.some((u) => u.email === 'demo@example.com')).toBe(true);
+    expect(migratedUsers).toHaveLength(3); // demo + um + dois (duplicado removido)
+    for (const u of migratedUsers) {
+      expect(Object.keys(u).sort()).toEqual(['email', 'id', 'isDemo', 'name']);
+    }
 
-    expect(afterFirstPass.users).not.toContain('old-secret-password');
-    expect(afterFirstPass.users).not.toContain('password');
-    expect(afterFirstPass.session).not.toContain('old-secret-password');
-    expect(afterFirstPass.remembered).not.toContain('old-secret-password');
+    const session = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY));
+    expect(Object.keys(session).sort()).toEqual(['email', 'id', 'name']);
 
-    // Dados financeiros preservados integralmente
+    const remembered = JSON.parse(localStorage.getItem(REMEMBERED_CREDS_KEY));
+    expect(Object.keys(remembered).sort()).toEqual(['email', 'remember']);
+
+    // Dados financeiros e preferências visuais preservados
     expect(JSON.parse(localStorage.getItem('@finances:transactions'))).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem('@finances:accounts'))).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem('@finances:budgets'))).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem('@finances:investments'))).toHaveLength(1);
+    expect(localStorage.getItem('@finances:theme')).toBe('dark');
   });
 
   it('recovers safely from corrupted JSON and incompatible JSON schemas', () => {
-    localStorage.setItem('@finances:registered_users', JSON.stringify({ unexpected: 'object' }));
-    localStorage.setItem('@finances:current_user', JSON.stringify(['not', 'an', 'object']));
-    localStorage.setItem('@finances:remembered_credentials', JSON.stringify(12345));
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify({ unexpected: 'object' }));
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(['not', 'an', 'object']));
+    localStorage.setItem(REMEMBERED_CREDS_KEY, JSON.stringify(12345));
 
     const { result } = renderHook(() => useAuth(), { wrapper });
-
     expect(result.current.currentUser?.email).toBe('demo@example.com');
     expect(result.current.getRememberedCredentials()).toBeNull();
 
-    localStorage.setItem('@finances:registered_users', '{invalid-json');
-    localStorage.setItem('@finances:current_user', '{broken');
-    localStorage.setItem('@finances:remembered_credentials', 'not-json');
+    localStorage.setItem(USERS_STORAGE_KEY, '{invalid-json');
+    localStorage.setItem(SESSION_STORAGE_KEY, '{broken');
+    localStorage.setItem(REMEMBERED_CREDS_KEY, 'not-json');
 
     const second = renderHook(() => useAuth(), { wrapper });
     expect(second.result.current.currentUser?.email).toBe('demo@example.com');
     expect(second.result.current.getRememberedCredentials()).toBeNull();
   });
 
-  it('handles localStorage failures gracefully without crashing', () => {
+  it('handles localStorage read, write, and remove failures gracefully', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('ReadError');
+    });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError');
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('RemoveError');
     });
 
     const { result } = renderHook(() => useAuth(), { wrapper });
     expect(result.current.currentUser?.email).toBe('demo@example.com');
+    expect(result.current.storageWarning).toBe(true);
 
     act(() => {
       result.current.logout();

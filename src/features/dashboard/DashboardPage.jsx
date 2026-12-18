@@ -13,7 +13,7 @@ import './DashboardPage.scss';
 export const DashboardPage = () => {
   const navigate = useNavigate();
   const { transactions, addTransaction } = useTransactions();
-  const { accounts, cards, totalBalance, totalInvoices } = useAccounts();
+  const { totalBalance, totalInvoices } = useAccounts();
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   // Cálculos dinâmicos em tempo real a partir das transações
