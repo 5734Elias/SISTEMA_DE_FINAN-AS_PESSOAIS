@@ -12,8 +12,6 @@ export const DEMO_USER_PROFILE = Object.freeze({
   isDemo: true,
 });
 
-const SENSITIVE_KEYS = ['password', 'pass', 'senha', 'token'];
-
 export const safeGetItem = (key) => {
   try {
     return { value: localStorage.getItem(key), error: false };
@@ -65,17 +63,11 @@ export const sanitizeSessionUser = (record) => {
   return { id: clean.id, name: clean.name, email: clean.email };
 };
 
-const hasExtraOrSensitiveKeys = (record, allowedKeys) => {
-  if (!record || typeof record !== 'object' || Array.isArray(record)) return true;
-  return Object.keys(record).some(
-    (k) => SENSITIVE_KEYS.includes(k) || !allowedKeys.includes(k)
-  );
-};
-
 /**
- * Normaliza a lista de perfis demonstrativos:
+ * Normaliza a lista de perfis demonstrativos de forma determinística e idempotente:
  * - aplica allowlist estrita
- * - deduplica por e-mail e por ID
+ * - deduplica por e-mail
+ * - garante unicidade absoluta de todos os IDs (tratando colisões sucessivas)
  * - garante disponibilidade permanente de demo@example.com
  */
 export const normalizeUsersList = (rawList) => {
@@ -91,9 +83,12 @@ export const normalizeUsersList = (rawList) => {
       if (seenEmails.has(clean.email)) continue;
 
       let resolvedId = clean.id;
-      if (seenIds.has(resolvedId)) {
-        resolvedId = `${clean.id}-${others.length + 1}`;
+      let suffix = 1;
+      while (seenIds.has(resolvedId)) {
+        resolvedId = `${clean.id}-${suffix}`;
+        suffix += 1;
       }
+
       seenEmails.add(clean.email);
       seenIds.add(resolvedId);
       others.push({ ...clean, id: resolvedId });
@@ -105,35 +100,35 @@ export const normalizeUsersList = (rawList) => {
 
 /**
  * Migra registros legados de autenticação usando allowlist explícita.
- * Idempotente, nunca usa localStorage.clear() e preserva dados financeiros e temas.
+ * Idempotente, regrava sempre que a representação normalizada diferir do armazenado,
+ * reconcilia a sessão com o perfil normalizado e preserva dados financeiros e temas.
  */
 export const migrateLegacyAuthStorage = () => {
   let storageError = false;
+  let normalizedUsers = [{ ...DEMO_USER_PROFILE }];
 
-  // 1. Migrar lista de usuários registrados
+  // 1. Migrar e normalizar lista de usuários registrados
   const usersRes = safeGetItem(USERS_STORAGE_KEY);
   if (usersRes.error) storageError = true;
   if (usersRes.value !== null) {
     try {
       const parsed = JSON.parse(usersRes.value);
-      const normalized = normalizeUsersList(parsed);
-      const needsRewrite =
-        !Array.isArray(parsed) ||
-        parsed.length !== normalized.length ||
-        parsed.some((item) => hasExtraOrSensitiveKeys(item, ['id', 'name', 'email', 'isDemo']));
-      if (needsRewrite) {
-        if (!safeSetItem(USERS_STORAGE_KEY, JSON.stringify(normalized))) {
+      normalizedUsers = normalizeUsersList(parsed);
+      const serializedNormalized = JSON.stringify(normalizedUsers);
+      if (usersRes.value !== serializedNormalized) {
+        if (!safeSetItem(USERS_STORAGE_KEY, serializedNormalized)) {
           storageError = true;
         }
       }
     } catch {
-      if (!safeSetItem(USERS_STORAGE_KEY, JSON.stringify([{ ...DEMO_USER_PROFILE }]))) {
+      const fallbackSerialized = JSON.stringify(normalizedUsers);
+      if (!safeSetItem(USERS_STORAGE_KEY, fallbackSerialized)) {
         storageError = true;
       }
     }
   }
 
-  // 2. Migrar sessão atual
+  // 2. Migrar e reconciliar sessão atual com o perfil normalizado
   const sessionRes = safeGetItem(SESSION_STORAGE_KEY);
   if (sessionRes.error) storageError = true;
   if (sessionRes.value !== null) {
@@ -142,15 +137,22 @@ export const migrateLegacyAuthStorage = () => {
       const clean = sanitizeSessionUser(parsed);
       if (!clean) {
         if (!safeRemoveItem(SESSION_STORAGE_KEY)) storageError = true;
-      } else if (hasExtraOrSensitiveKeys(parsed, ['id', 'name', 'email'])) {
-        if (!safeSetItem(SESSION_STORAGE_KEY, JSON.stringify(clean))) storageError = true;
+      } else {
+        const matchedProfile = normalizedUsers.find((u) => u.email === clean.email);
+        const reconciledSession = matchedProfile
+          ? { id: matchedProfile.id, name: matchedProfile.name, email: matchedProfile.email }
+          : clean;
+        const serializedSession = JSON.stringify(reconciledSession);
+        if (sessionRes.value !== serializedSession) {
+          if (!safeSetItem(SESSION_STORAGE_KEY, serializedSession)) storageError = true;
+        }
       }
     } catch {
       if (!safeRemoveItem(SESSION_STORAGE_KEY)) storageError = true;
     }
   }
 
-  // 3. Migrar credenciais lembradas (allowlist: email, remember)
+  // 3. Migrar perfil lembrado (allowlist: email, remember)
   const remRes = safeGetItem(REMEMBERED_CREDS_KEY);
   if (remRes.error) storageError = true;
   if (remRes.value !== null) {
@@ -164,13 +166,16 @@ export const migrateLegacyAuthStorage = () => {
         !parsed.email.trim()
       ) {
         if (!safeRemoveItem(REMEMBERED_CREDS_KEY)) storageError = true;
-      } else if (hasExtraOrSensitiveKeys(parsed, ['email', 'remember'])) {
+      } else {
         const cleanRemembered = {
           email: parsed.email.trim().toLowerCase(),
           remember: Boolean(parsed.remember),
         };
-        if (!safeSetItem(REMEMBERED_CREDS_KEY, JSON.stringify(cleanRemembered))) {
-          storageError = true;
+        const serializedRemembered = JSON.stringify(cleanRemembered);
+        if (remRes.value !== serializedRemembered) {
+          if (!safeSetItem(REMEMBERED_CREDS_KEY, serializedRemembered)) {
+            storageError = true;
+          }
         }
       }
     } catch {

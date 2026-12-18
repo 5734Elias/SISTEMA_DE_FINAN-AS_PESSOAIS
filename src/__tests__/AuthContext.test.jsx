@@ -167,25 +167,67 @@ describe('AuthContext (Opção A: modo demonstrativo + allowlist + resiliência)
     expect(second.result.current.getRememberedCredentials()).toBeNull();
   });
 
-  it('handles localStorage read, write, and remove failures gracefully', () => {
+  it('resolves successive ID collisions deterministically (e.g. x-3, x, x) and reconciles session', () => {
+    localStorage.setItem(
+      USERS_STORAGE_KEY,
+      JSON.stringify([
+        { id: 'x-3', name: 'Perfil A', email: 'a@example.com' },
+        { id: 'x', name: 'Perfil B', email: 'b@example.com' },
+        { id: 'x', name: 'Perfil C', email: 'c@example.com' },
+      ])
+    );
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ id: 'x', name: 'Nome Antigo', email: 'c@example.com' })
+    );
+
+    migrateLegacyAuthStorage();
+    const migrated = JSON.parse(localStorage.getItem(USERS_STORAGE_KEY));
+    const ids = migrated.map((u) => u.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(['demo-user-1', 'x-3', 'x', 'x-1']);
+
+    // Sessão reconciliada com o novo ID normalizado ('x-1') e nome do perfil
+    const reconciledSession = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY));
+    expect(reconciledSession).toEqual({ id: 'x-1', name: 'Perfil C', email: 'c@example.com' });
+
+    // Idempotência: segunda execução mantém exatamente os mesmos IDs e sessão
+    const snapshot = localStorage.getItem(USERS_STORAGE_KEY);
+    migrateLegacyAuthStorage();
+    expect(localStorage.getItem(USERS_STORAGE_KEY)).toBe(snapshot);
+  });
+
+  it('handles individual localStorage getItem, setItem, and removeItem failures gracefully', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('ReadError');
     });
+    const r1 = renderHook(() => useAuth(), { wrapper });
+    expect(r1.result.current.storageWarning).toBe(true);
+    r1.unmount();
+    vi.restoreAllMocks();
+
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError');
     });
+    const r2 = renderHook(() => useAuth(), { wrapper });
+    expect(() => {
+      act(() => {
+        r2.result.current.logout();
+      });
+    }).not.toThrow();
+    r2.unmount();
+    vi.restoreAllMocks();
+
     vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
       throw new Error('RemoveError');
     });
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    expect(result.current.currentUser?.email).toBe('demo@example.com');
-    expect(result.current.storageWarning).toBe(true);
-
-    act(() => {
-      result.current.logout();
-    });
-    expect(result.current.currentUser).toBeNull();
+    const r3 = renderHook(() => useAuth(), { wrapper });
+    expect(() => {
+      act(() => {
+        r3.result.current.logout();
+      });
+    }).not.toThrow();
+    expect(r3.result.current.currentUser).toBeNull();
   });
 
   it('returns transparent demo notice on password reset without account enumeration', () => {

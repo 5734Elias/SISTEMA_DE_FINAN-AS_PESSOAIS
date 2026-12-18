@@ -35,45 +35,54 @@ describe('Integração UI: AuthPage + AppRoutes + Logout (Opção A)', () => {
     });
   });
 
-  it('redirects to login when logged out and allows quick demo profile selection to enter dashboard', () => {
+  it('redirects to login when logged out and allows quick demo profile selection without password fields', () => {
     localStorage.setItem('@finances:demo_logged_out', 'true');
     renderApp('/dashboard');
 
-    expect(screen.getByText('Acessar sua Conta')).toBeInTheDocument();
+    expect(screen.getByText('Acessar Modo Demonstração')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Senha/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Lembrar perfil/i)).toBeInTheDocument();
+
     const demoBtn = screen.getByRole('button', {
       name: /Usuário Demonstração \(demo@example\.com\)/i,
     });
-    expect(demoBtn).toBeInTheDocument();
-
     fireEvent.click(demoBtn);
 
     expect(screen.getByText(/Visão Geral/i)).toBeInTheDocument();
   });
 
-  it('supports registering a new demo profile, reloading, and re-entering via quick profile selection', () => {
-    localStorage.setItem('@finances:demo_logged_out', 'true');
-    const firstRender = renderApp('/register');
+  it('performs logout via Header UI, persists logout across reload, and allows registering and returning', () => {
+    const firstRender = renderApp('/dashboard');
+    expect(screen.getByText(/Visão Geral/i)).toBeInTheDocument();
 
+    // Logout efetivo pela interface (Header)
+    fireEvent.click(screen.getByRole('button', { name: 'Sair da conta' }));
+    expect(screen.getByText('Acessar Modo Demonstração')).toBeInTheDocument();
+    firstRender.unmount();
+
+    // Recarregamento após logout mantém redirecionamento para login
+    const secondRender = renderApp('/dashboard');
+    expect(screen.getByText('Acessar Modo Demonstração')).toBeInTheDocument();
+
+    // Cadastro de novo perfil demonstrativo pela UI
+    fireEvent.click(screen.getByRole('button', { name: 'Criar perfil demonstrativo' }));
     fireEvent.change(screen.getByPlaceholderText('Ex: Maria Silva'), {
       target: { value: 'Carlos Demo' },
     });
-    fireEvent.change(screen.getByPlaceholderText('seu.email@exemplo.com'), {
+    fireEvent.change(screen.getByPlaceholderText('demo@example.com'), {
       target: { value: 'carlos.demo@example.com' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Concluir Cadastro' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Concluir Cadastro Demonstrativo' }));
 
     expect(screen.getByText(/Visão Geral/i)).toBeInTheDocument();
     expect(localStorage.getItem('@finances:registered_users')).toContain('carlos.demo@example.com');
     expect(localStorage.getItem('@finances:registered_users')).not.toContain('password');
 
-    // Simula logout + recarregamento da página
-    localStorage.setItem('@finances:demo_logged_out', 'true');
-    localStorage.removeItem('@finances:current_user');
-    firstRender.unmount();
+    // Logout pela UI + reload + retorno pelo botão do perfil cadastrado
+    fireEvent.click(screen.getByRole('button', { name: 'Sair da conta' }));
+    secondRender.unmount();
 
     renderApp('/dashboard');
-    expect(screen.getByText('Acessar sua Conta')).toBeInTheDocument();
-
     const carlosBtn = screen.getByRole('button', {
       name: /Carlos Demo \(carlos\.demo@example\.com\)/i,
     });

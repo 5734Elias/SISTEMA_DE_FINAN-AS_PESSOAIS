@@ -14,25 +14,19 @@ export const AuthPage = ({ mode = 'login' }) => {
     login,
     selectDemoProfile,
     register,
-    sendPasswordReset,
     getRememberedCredentials,
   } = useAuth();
 
   const initialRemembered = mode === 'login' ? getRememberedCredentials() : null;
-  const [currentMode, setCurrentMode] = useState(mode); // 'login' | 'register' | 'forgot'
+  const [currentMode, setCurrentMode] = useState(mode === 'register' ? 'register' : 'login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState(() =>
     initialRemembered?.remember && initialRemembered?.email ? initialRemembered.email : ''
   );
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(() =>
     Boolean(initialRemembered?.remember && initialRemembered?.email)
   );
-
   const [error, setError] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
 
   const handleQuickDemoSelect = (profileEmail) => {
     setError('');
@@ -47,7 +41,6 @@ export const AuthPage = ({ mode = 'login' }) => {
   const handleSubmit = (e) => {
     e.preventDefault();
     setError('');
-    setSuccessMessage('');
 
     try {
       if (currentMode === 'login') {
@@ -55,30 +48,15 @@ export const AuthPage = ({ mode = 'login' }) => {
           setError('Informe o e-mail do perfil demonstrativo.');
           return;
         }
-        login(email, password, rememberMe);
+        login(email, '', rememberMe);
         navigate(ROUTES.DASHBOARD);
-      } else if (currentMode === 'register') {
+      } else {
         if (!name.trim() || !email.trim()) {
           setError('Nome e e-mail são obrigatórios.');
           return;
         }
-        if (password && password.length < 6) {
-          setError('A senha ilustrativa deve possuir no mínimo 6 caracteres.');
-          return;
-        }
-        if (password && password !== confirmPassword) {
-          setError('As senhas digitadas não coincidem.');
-          return;
-        }
-        register(name.trim(), email.trim(), password);
+        register(name.trim(), email.trim());
         navigate(ROUTES.DASHBOARD);
-      } else if (currentMode === 'forgot') {
-        if (!email.trim()) {
-          setError('Digite seu e-mail cadastrado.');
-          return;
-        }
-        const res = sendPasswordReset(email.trim());
-        setSuccessMessage(res.message);
       }
     } catch (err) {
       setError(err.message || 'Ocorreu um erro. Verifique os dados e tente novamente.');
@@ -91,14 +69,12 @@ export const AuthPage = ({ mode = 'login' }) => {
         <div className="auth-card__header">
           <div className="auth-card__logo">💰</div>
           <h1 className="auth-card__title">
-            {currentMode === 'login' && 'Acessar sua Conta'}
-            {currentMode === 'register' && 'Criar Nova Conta'}
-            {currentMode === 'forgot' && 'Recuperação de Senha'}
+            {currentMode === 'login' ? 'Acessar Modo Demonstração' : 'Criar Perfil Demonstrativo'}
           </h1>
           <p className="auth-card__subtitle">
-            {currentMode === 'login' && 'Ambiente demonstrativo local (use dados fictícios — ex: demo@example.com).'}
-            {currentMode === 'register' && 'Cadastro local demonstrativo — não utilize dados financeiros ou senhas reais.'}
-            {currentMode === 'forgot' && 'Simulação local de recuperação — nenhum e-mail real é enviado.'}
+            Ambiente demonstrativo local (use apenas dados fictícios). Os perfis compartilham os
+            dados financeiros locais do navegador — sem autenticação ou isolamento real entre
+            usuários.
           </p>
         </div>
 
@@ -108,7 +84,6 @@ export const AuthPage = ({ mode = 'login' }) => {
           </div>
         )}
         {error && <div className="auth-alert auth-alert--error">{error}</div>}
-        {successMessage && <div className="auth-alert auth-alert--success">{successMessage}</div>}
 
         {currentMode === 'login' && users?.length > 0 && (
           <div className="demo-profiles-box" aria-label="Perfis demonstrativos disponíveis">
@@ -132,7 +107,7 @@ export const AuthPage = ({ mode = 'login' }) => {
         <form className="auth-form" onSubmit={handleSubmit}>
           {currentMode === 'register' && (
             <Input
-              label="Nome Completo"
+              label="Nome Fictício"
               placeholder="Ex: Maria Silva"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -141,52 +116,13 @@ export const AuthPage = ({ mode = 'login' }) => {
           )}
 
           <Input
-            label="E-mail"
+            label="E-mail Demonstrativo"
             type="email"
-            placeholder="seu.email@exemplo.com"
+            placeholder="demo@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
           />
-
-          {currentMode !== 'forgot' && (
-            <div className="auth-form__password-field">
-              <div className="input-group">
-                <label className="input-group__label">Senha</label>
-                <div className="password-input-wrapper">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    className="input-group__field"
-                    placeholder="Opcional no modo demonstração"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle-btn"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    title={showPassword ? 'Ocultar senha' : 'Exibir senha'}
-                    aria-label={showPassword ? 'Ocultar senha' : 'Exibir senha'}
-                  >
-                    {showPassword ? '🙈' : '👁️'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {currentMode === 'register' && (
-            <div className="input-group">
-              <label className="input-group__label">Confirmar Senha</label>
-              <input
-                type={showPassword ? 'text' : 'password'}
-                className="input-group__field"
-                placeholder="Repita sua senha"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
-            </div>
-          )}
 
           {currentMode === 'login' && (
             <div className="auth-form__options">
@@ -196,77 +132,42 @@ export const AuthPage = ({ mode = 'login' }) => {
                   checked={rememberMe}
                   onChange={(e) => setRememberMe(e.target.checked)}
                 />
-                <span>Lembrar credenciais no login</span>
+                <span>Lembrar perfil</span>
               </label>
-
-              <button
-                type="button"
-                className="forgot-link"
-                onClick={() => {
-                  setError('');
-                  setSuccessMessage('');
-                  setCurrentMode('forgot');
-                }}
-              >
-                Esqueceu a senha?
-              </button>
             </div>
           )}
 
           <Button type="submit" variant="primary" fullWidth size="lg">
-            {currentMode === 'login' && 'Entrar no Sistema'}
-            {currentMode === 'register' && 'Concluir Cadastro'}
-            {currentMode === 'forgot' && 'Enviar Link de Redefinição'}
+            {currentMode === 'login' ? 'Entrar com Perfil' : 'Concluir Cadastro Demonstrativo'}
           </Button>
 
           <div className="auth-card__footer">
-            {currentMode === 'login' && (
+            {currentMode === 'login' ? (
               <p>
-                Ainda não possui uma conta?{' '}
+                Quer testar outro nome?{' '}
                 <button
                   type="button"
                   className="switch-mode-btn"
                   onClick={() => {
                     setError('');
-                    setSuccessMessage('');
                     setCurrentMode('register');
                   }}
                 >
-                  Cadastre-se gratuitamente
+                  Criar perfil demonstrativo
                 </button>
               </p>
-            )}
-
-            {currentMode === 'register' && (
+            ) : (
               <p>
-                Já possui uma conta ativa?{' '}
+                Já possui um perfil demonstrativo?{' '}
                 <button
                   type="button"
                   className="switch-mode-btn"
                   onClick={() => {
                     setError('');
-                    setSuccessMessage('');
                     setCurrentMode('login');
                   }}
                 >
-                  Fazer login
-                </button>
-              </p>
-            )}
-
-            {currentMode === 'forgot' && (
-              <p>
-                Lembrou da senha?{' '}
-                <button
-                  type="button"
-                  className="switch-mode-btn"
-                  onClick={() => {
-                    setError('');
-                    setSuccessMessage('');
-                    setCurrentMode('login');
-                  }}
-                >
-                  Voltar ao Login
+                  Selecionar perfil
                 </button>
               </p>
             )}
