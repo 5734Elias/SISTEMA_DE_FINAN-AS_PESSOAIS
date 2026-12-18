@@ -1,114 +1,182 @@
 import { createContext, useContext, useState, useEffect } from 'react';
+import {
+  USERS_STORAGE_KEY,
+  SESSION_STORAGE_KEY,
+  REMEMBERED_CREDS_KEY,
+  LOGGED_OUT_FLAG_KEY,
+  IS_DEMO_MODE,
+  DEMO_USER_PROFILE,
+  safeGetItem,
+  safeSetItem,
+  safeRemoveItem,
+  sanitizeUserRecord,
+  sanitizeSessionUser,
+  normalizeUsersList,
+  migrateLegacyAuthStorage,
+} from './authStorage';
 
 const AuthContext = createContext();
 
-const USERS_STORAGE_KEY = '@finances:registered_users';
-const SESSION_STORAGE_KEY = '@finances:current_user';
-const REMEMBERED_CREDS_KEY = '@finances:remembered_credentials';
+const loadInitialState = () => {
+  const { storageError } = migrateLegacyAuthStorage();
+  const usersRes = safeGetItem(USERS_STORAGE_KEY);
+  let initialUsers = [{ ...DEMO_USER_PROFILE }];
+  if (usersRes.value) {
+    try {
+      initialUsers = normalizeUsersList(JSON.parse(usersRes.value));
+    } catch {
+      initialUsers = [{ ...DEMO_USER_PROFILE }];
+    }
+  }
 
-const DEFAULT_USER = {
-  id: 'u1',
-  name: 'Elias Ribeiro dos Reis',
-  email: 'elias.re_is@hotmail.com',
-  password: '123456@Password',
+  let initialSession = sanitizeSessionUser(DEMO_USER_PROFILE);
+  const loggedOutFlag = safeGetItem(LOGGED_OUT_FLAG_KEY);
+  if (loggedOutFlag.value === 'true') {
+    initialSession = null;
+  } else {
+    const sessionRes = safeGetItem(SESSION_STORAGE_KEY);
+    if (sessionRes.value) {
+      try {
+        initialSession =
+          sanitizeSessionUser(JSON.parse(sessionRes.value)) ||
+          sanitizeSessionUser(DEMO_USER_PROFILE);
+      } catch {
+        initialSession = sanitizeSessionUser(DEMO_USER_PROFILE);
+      }
+    }
+  }
+
+  return { initialUsers, initialSession, storageError: storageError || usersRes.error || loggedOutFlag.error };
 };
 
 export const AuthProvider = ({ children }) => {
-  const [users, setUsers] = useState(() => {
-    try {
-      const saved = localStorage.getItem(USERS_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [DEFAULT_USER];
-    } catch {
-      return [DEFAULT_USER];
-    }
-  });
-
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem(SESSION_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : DEFAULT_USER; // Inicia logado com usuário padrão
-    } catch {
-      return DEFAULT_USER;
-    }
-  });
+  const [initial] = useState(loadInitialState);
+  const [users, setUsers] = useState(initial.initialUsers);
+  const [currentUser, setCurrentUser] = useState(initial.initialSession);
+  const [storageWarning, setStorageWarning] = useState(initial.storageError);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
-    } catch {}
+    const normalized = normalizeUsersList(users);
+    safeSetItem(USERS_STORAGE_KEY, JSON.stringify(normalized));
   }, [users]);
 
   useEffect(() => {
-    try {
-      if (currentUser) {
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentUser));
-      } else {
-        localStorage.removeItem(SESSION_STORAGE_KEY);
-      }
-    } catch {}
+    const clean = sanitizeSessionUser(currentUser);
+    if (clean) {
+      safeSetItem(SESSION_STORAGE_KEY, JSON.stringify(clean));
+    } else {
+      safeRemoveItem(SESSION_STORAGE_KEY);
+    }
   }, [currentUser]);
 
-  const login = (email, password, remember = false) => {
-    const userFound = users.find(
-      (u) => u.email.toLowerCase() === email.toLowerCase() && u.password === password
-    );
+  /**
+   * Opção A: Acesso demonstrativo por seleção explícita de perfil fictício.
+   * Não valida nem persiste senhas no navegador.
+   */
+  const selectDemoProfile = (email, remember = false) => {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const userFound = users.find((u) => u.email.toLowerCase() === normalizedEmail);
 
     if (!userFound) {
-      throw new Error('E-mail ou senha incorretos.');
+      throw new Error('Perfil demonstrativo não encontrado.');
     }
 
-    setCurrentUser(userFound);
+    if (!safeRemoveItem(LOGGED_OUT_FLAG_KEY)) {
+      setStorageWarning(true);
+    }
+
+    const safeSession = sanitizeSessionUser(userFound);
+    setCurrentUser(safeSession);
 
     if (remember) {
-      localStorage.setItem(
-        REMEMBERED_CREDS_KEY,
-        JSON.stringify({ email: userFound.email, password: userFound.password, remember: true })
-      );
-    } else {
-      localStorage.removeItem(REMEMBERED_CREDS_KEY);
+      if (
+        !safeSetItem(
+          REMEMBERED_CREDS_KEY,
+          JSON.stringify({ email: safeSession.email, remember: true })
+        )
+      ) {
+        setStorageWarning(true);
+      }
+    } else if (!safeRemoveItem(REMEMBERED_CREDS_KEY)) {
+      setStorageWarning(true);
     }
 
-    return userFound;
+    return safeSession;
   };
 
-  const register = (name, email, password) => {
-    const existing = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+  // Mantém assinatura compatível com a interface existente, operando em modo demonstrativo (Opção A)
+  const login = (email, _passwordOrUnused = '', remember = false) => {
+    return selectDemoProfile(email, remember);
+  };
+
+  const register = (name, email, _passwordOrUnused = '') => {
+    const cleanName = String(name || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+
+    if (!cleanName || !cleanEmail) {
+      throw new Error('Todos os campos são obrigatórios.');
+    }
+
+    const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (existing) {
       throw new Error('Este e-mail já está cadastrado.');
     }
 
-    const newUser = {
-      id: Date.now().toString(),
-      name,
-      email,
-      password,
-    };
+    const newUser = sanitizeUserRecord({
+      id: `demo-${Date.now()}`,
+      name: cleanName,
+      email: cleanEmail,
+      isDemo: true,
+    });
 
-    setUsers((prev) => [...prev, newUser]);
-    setCurrentUser(newUser);
-    return newUser;
+    if (!safeRemoveItem(LOGGED_OUT_FLAG_KEY)) {
+      setStorageWarning(true);
+    }
+
+    const safeSession = sanitizeSessionUser(newUser);
+    setUsers((prev) => normalizeUsersList([...prev, newUser]));
+    setCurrentUser(safeSession);
+    return safeSession;
   };
 
   const logout = () => {
+    if (!safeSetItem(LOGGED_OUT_FLAG_KEY, 'true')) {
+      setStorageWarning(true);
+    }
+    if (!safeRemoveItem(SESSION_STORAGE_KEY)) {
+      setStorageWarning(true);
+    }
     setCurrentUser(null);
   };
 
   const sendPasswordReset = (email) => {
-    const userFound = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-    if (!userFound) {
-      throw new Error('Não encontramos uma conta vinculada a este endereço de e-mail.');
+    const cleanEmail = String(email || '').trim();
+    if (!cleanEmail) {
+      throw new Error('Informe um endereço de e-mail.');
     }
-    // Simulação do disparo do e-mail com token seguro
     return {
       success: true,
-      message: `Um link seguro de redefinição de senha foi enviado para ${email}. Verifique sua caixa de entrada e spam.`,
+      message:
+        'Modo demonstração local: nenhum e-mail real é enviado. Selecione um perfil demonstrativo para acessar.',
     };
   };
 
   const getRememberedCredentials = () => {
+    const res = safeGetItem(REMEMBERED_CREDS_KEY);
+    if (res.error) setStorageWarning(true);
+    if (!res.value) return null;
     try {
-      const saved = localStorage.getItem(REMEMBERED_CREDS_KEY);
-      return saved ? JSON.parse(saved) : null;
+      const parsed = JSON.parse(res.value);
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed) ||
+        typeof parsed.email !== 'string' ||
+        !parsed.email.trim()
+      ) {
+        return null;
+      }
+      return { email: parsed.email.trim().toLowerCase(), remember: Boolean(parsed.remember) };
     } catch {
       return null;
     }
@@ -119,7 +187,10 @@ export const AuthProvider = ({ children }) => {
       value={{
         currentUser,
         users,
+        isDemoMode: IS_DEMO_MODE,
+        storageWarning,
         login,
+        selectDemoProfile,
         register,
         logout,
         sendPasswordReset,
@@ -138,4 +209,3 @@ export const useAuth = () => {
   }
   return context;
 };
-
